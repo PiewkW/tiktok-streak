@@ -46,9 +46,7 @@ def _post_discord(text: str) -> bool:
     if not webhook_url:
         logger.debug("Discord webhook not set; skipping notification.")
         return False
-
-    # Discord membatasi panjang pesan hingga 2000 karakter.
-    # Pecah pesan panjang menjadi beberapa bagian.
+    text = text.replace("*", "**")
     chunks = []
     while text:
         if len(text) <= 1900:
@@ -75,7 +73,7 @@ def _post_discord(text: str) -> bool:
             req = urllib.request.Request(
                 webhook_url,
                 data=data,
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "User-Agent": "tiktok-streak/1.0"},
                 method="POST",
             )
 
