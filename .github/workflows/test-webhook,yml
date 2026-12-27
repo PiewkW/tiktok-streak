@@ -1,0 +1,26 @@
+name: Test Webhook
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kirim pesan tes
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          python - <<'EOF'
+          import logging, sys
+          logging.basicConfig(level=logging.INFO)
+          from src.notifier import _post_telegram, _post_discord
+
+          pesan = "✅ Tes notifikasi tiktok-streak (tanpa kirim DM)"
+          hasil = {"Telegram": _post_telegram(pesan), "Discord": _post_discord(pesan)}
+          for nama, ok in hasil.items():
+              print(f"{nama}: {'BERHASIL' if ok else 'GAGAL'}")
+          sys.exit(0 if all(hasil.values()) else 1)
+          EOF
