@@ -1,5 +1,5 @@
 """Kirim pesan teks ke DM grup. Grup tidak punya @username, jadi dicocokkan lewat nama."""
-import logging, random, re, time
+import logging, random, time
 
 from selenium.webdriver.common.keys import Keys
 
@@ -15,11 +15,9 @@ logger = logging.getLogger("tiktok-streak")
 GROUP_PREFIX = "grup:"
 
 HEADER_LINES_JS = r"""
-var out = [];
-document.querySelectorAll('[data-e2e*="chat-header"], div[class*="ChatHeader"]').forEach(function (el) {
-  if (el.getBoundingClientRect().width > 0) out = out.concat((el.innerText || '').split('\n'));
-});
-return out;
+return Array.from(document.querySelectorAll('[data-e2e="dm-new-chat-nickname"]'))
+  .filter(function (el) { return el.getBoundingClientRect().width > 0; })
+  .map(function (el) { return el.innerText || ''; });
 """
 
 SCROLL_LIST_JS = r"""
@@ -41,8 +39,7 @@ def _norm(text) -> str:
 
 def _header_matches(browser, name: str) -> bool:
     lines = browser.execute_script(HEADER_LINES_JS) or []
-    # Header grup bisa diakhiri jumlah anggota, mis. "Nama Grup (5)".
-    return any(name in (_norm(l), _norm(re.sub(r"\s*\(\d+\)\s*$", "", l))) for l in lines)
+    return len(lines) == 1 and _norm(lines[0]) == name
 
 
 def _open_group(browser, name: str) -> None:
