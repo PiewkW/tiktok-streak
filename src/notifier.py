@@ -1,104 +1,153 @@
-name: TikTok Daily Streak
+from datetime import datetime, timezone, timedelta
+import logging, os, urllib.error, urllib.parse, urllib.request
+import json
 
-on:
-  schedule:
-    # Schedule uses UTC time (UTC = local time - timezone offset).
-    # Note: GitHub Actions scheduled workflows share a best-effort queue and are
-    # often delayed 15 minutes to 1-4+ hours during peak load (especially at :00).
-    # Off-peak minutes (e.g. :15 or :17) are recommended; use the Local PC
-    # Task Scheduler if you require exact-minute execution.
-    # Examples:
-    #   Once a day at 08:15 WIB / UTC+7 (01:15 UTC):
-    #     - cron: '15 1 * * *'
-    #   Twice a day at 08:15 and 20:15 WIB / UTC+7 (01:15 and 13:15 UTC):
-    #     - cron: '15 1,13 * * *'
-    #   Mixed minutes (e.g. 08:17 and 20:35 WIB / UTC+7) use multiple - cron lines:
-    #     - cron: '17 1 * * *'
-    #     - cron: '35 13 * * *'
-    - cron: '15 14 * * *'
-    - cron: '45 17 * * *'
-  workflow_dispatch:
+logger = logging.getLogger("tiktok-streak")
 
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+def _post_telegram(text: str) -> bool:
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    chat_id = os.getenv("TELEGRAM_CHAT_ID")
+    if not token or not chat_id:
+        logger.debug("Telegram credentials not set; skipping notification.")
+        return False
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: 'pip'
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    # Markdown first for nice formatting; if Telegram rejects it (400 = bad
+    # entities, e.g. an unbalanced _ in a username), resend as plain text so the
+    # alert is never lost to formatting.
+    for parse_mode in ("Markdown", None):
+        fields = {"chat_id": chat_id, "text": text, "disable_web_page_preview": "true"}
+        if parse_mode:
+            fields["parse_mode"] = parse_mode
+        payload = urllib.parse.urlencode(fields).encode("utf-8")
+        try:
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.status == 200
+        except urllib.error.HTTPError as e:
+            if parse_mode and e.code == 400:
+                continue  # retry without formatting
+            logger.warning("Failed sending Telegram alert: %s", e)
+            return False
+        except Exception as e:
+            logger.warning("Failed sending Telegram alert: %s", e)
+            return False
+    return False
 
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
 
-      - name: Run self-check test suite
-        run: python test_runner.py
+def _post_discord(text: str) -> bool:
+    webhook_url = os.getenv("DISCORD_WEBHOOK_URL")
 
-  run-streak:
-    needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    if not webhook_url:
+        logger.debug("Discord webhook not set; skipping notification.")
+        return False
+    text = text.replace("*", "**")
+    chunks = []
+    while text:
+        if len(text) <= 1900:
+            chunks.append(text)
+            break
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+        split_at = text.rfind("\n", 0, 1900)
+        if split_at <= 0:
+            split_at = 1900
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: 'pip'
+        chunks.append(text[:split_at])
+        text = text[split_at:].lstrip("\n")
 
-      - name: Verify Google Chrome
-        run: google-chrome --version
+    success = True
 
-      - name: Install Python dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
+    for chunk in chunks:
+        payload = {
+            "content": chunk,
+            "allowed_mentions": {"parse": []}
+        }
 
-      - name: Prepare custom photo
-        # The GUI uploads a small image as a data URL secret; src.photo_prep
-        # writes it to a file and exports PHOTO_PATH (via GITHUB_ENV).
-        env:
-          PHOTO_DATA_URL: ${{ secrets.PHOTO_DATA_URL }}
-          PHOTO_PATH: ${{ secrets.PHOTO_PATH }}
-          DISABLE_PHOTO: ${{ secrets.DISABLE_PHOTO }}
-        run: python -m src.photo_prep
+        try:
+            data = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(
+                webhook_url,
+                data=data,
+                headers={"Content-Type": "application/json", "User-Agent": "tiktok-streak/1.0"},
+                method="POST",
+            )
 
-      - name: Run TikTok Streak Auto Send
-        env:
-          TIKTOK_ACCOUNTS_JSON: ${{ secrets.TIKTOK_ACCOUNTS_JSON }}
-          TIKTOK_SESSION_ID: ${{ secrets.TIKTOK_SESSION_ID }}
-          TIKTOK_COOKIES: ${{ secrets.TIKTOK_COOKIES }}
-          MESSAGE: ${{ secrets.MESSAGE }}
-          FRIENDS_LIST: ${{ secrets.FRIENDS_LIST }}
-          # Fall back to shipped defaults when the secret is unset (empty is falsy).
-          STREAK_VIDEO_URL: ${{ secrets.STREAK_VIDEO_URL || 'https://www.tiktok.com/@yutta/video/7684838545659317524' }}
-          SHARE_TIMES: ${{ secrets.SHARE_TIMES || '2' }}
-          DISABLE_VIDEO: ${{ secrets.DISABLE_VIDEO }}
-          DAILY_CAP: ${{ secrets.DAILY_CAP }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          HEADLESS: "true"
-        run: |
-          python main.py
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                if resp.status not in (200, 204):
+                    success = False
 
-      - name: Upload Debug Artifacts on Failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: debug-diagnostics
-          path: |
-            debug_*.png
-            debug_*.html
-          retention-days: 7
+        except Exception as e:
+            logger.warning("Failed sending Discord alert: %s", e)
+            success = False
+
+    return success
+
+
+def _post_all(text: str) -> bool:
+    """Send notification to Telegram and Discord independently."""
+    telegram_ok = _post_telegram(text)
+    discord_ok = _post_discord(text)
+
+    return telegram_ok or discord_ok
+
+
+def get_wib_timestamp() -> str:
+    wib = timezone(timedelta(hours=7))
+    return datetime.now(wib).strftime("%Y-%m-%d %H:%M:%S WIB")
+
+
+def notify_telegram(title: str, details: str, action_tip: str = None, is_error: bool = False) -> bool:
+    status_icon = "❌" if is_error else "✅"
+    wib_time = get_wib_timestamp()
+
+    msg_lines = [
+        f"{status_icon} *{title}*",
+        f"🕒 `{wib_time}`",
+        f"📝 {details}",
+    ]
+    if action_tip:
+        msg_lines.append(f"💡 *Action:* `{action_tip}`")
+
+    return _post_all("\n".join(msg_lines))
+
+
+def notify_streak_summary(results: list, total_duration: int) -> bool:
+    has_failures = any(r.get("failures") for r in results)
+    status_icon = "⚠️" if has_failures else "✅"
+    wib_time = get_wib_timestamp()
+
+    lines = [
+        f"{status_icon} *TikTok Streak Report*",
+        f"🕒 `{wib_time}`",
+        "",
+    ]
+
+    for acc in results:
+        name = acc.get("name", "Account")
+        friends_total = acc.get("friends_total", 0)
+        sent = acc.get("sent", 0)
+        shares = acc.get("shares_sent", 0)
+        photos = acc.get("photos_sent", 0)
+        failures = acc.get("failures", [])
+
+        status_flag = "✓" if not failures else "⚠️"
+        lines.append(f"👤 *{name}* {status_flag}")
+        lines.append(f"   💬 text: {sent}/{friends_total}")
+        lines.append(f"   🎬 video share: {shares}")
+        lines.append(f"   🖼️ photo: {photos}")
+
+        # Every failure, in full - not a truncated sample. Failures are the whole
+        # point of the alert, so nothing is dropped.
+        if failures:
+            lines.append(f"   ❌ {len(failures)} failure(s):")
+            for fail in failures:
+                lines.append(f"      • {fail}")
+        lines.append("")
+
+    lines.append(f"⏱️ Total Duration: `{total_duration}s`")
+    return _post_all("\n".join(lines))
