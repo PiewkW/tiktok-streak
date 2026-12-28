@@ -1,6 +1,5 @@
 from datetime import datetime, timezone, timedelta
 import logging, os, urllib.error, urllib.parse, urllib.request
-import json
 
 logger = logging.getLogger("tiktok-streak")
 
@@ -40,62 +39,6 @@ def _post_telegram(text: str) -> bool:
     return False
 
 
-def _post_discord(text: str) -> bool:
-    webhook_url = os.getenv("DISCORD_WEBHOOK_URL")
-
-    if not webhook_url:
-        logger.debug("Discord webhook not set; skipping notification.")
-        return False
-    text = text.replace("*", "**")
-    chunks = []
-    while text:
-        if len(text) <= 1900:
-            chunks.append(text)
-            break
-
-        split_at = text.rfind("\n", 0, 1900)
-        if split_at <= 0:
-            split_at = 1900
-
-        chunks.append(text[:split_at])
-        text = text[split_at:].lstrip("\n")
-
-    success = True
-
-    for chunk in chunks:
-        payload = {
-            "content": chunk,
-            "allowed_mentions": {"parse": []}
-        }
-
-        try:
-            data = json.dumps(payload).encode("utf-8")
-            req = urllib.request.Request(
-                webhook_url,
-                data=data,
-                headers={"Content-Type": "application/json", "User-Agent": "tiktok-streak/1.0"},
-                method="POST",
-            )
-
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                if resp.status not in (200, 204):
-                    success = False
-
-        except Exception as e:
-            logger.warning("Failed sending Discord alert: %s", e)
-            success = False
-
-    return success
-
-
-def _post_all(text: str) -> bool:
-    """Send notification to Telegram and Discord independently."""
-    telegram_ok = _post_telegram(text)
-    discord_ok = _post_discord(text)
-
-    return telegram_ok or discord_ok
-
-
 def get_wib_timestamp() -> str:
     wib = timezone(timedelta(hours=7))
     return datetime.now(wib).strftime("%Y-%m-%d %H:%M:%S WIB")
@@ -113,7 +56,7 @@ def notify_telegram(title: str, details: str, action_tip: str = None, is_error: 
     if action_tip:
         msg_lines.append(f"💡 *Action:* `{action_tip}`")
 
-    return _post_all("\n".join(msg_lines))
+    return _post_telegram("\n".join(msg_lines))
 
 
 def notify_streak_summary(results: list, total_duration: int) -> bool:
@@ -150,4 +93,4 @@ def notify_streak_summary(results: list, total_duration: int) -> bool:
         lines.append("")
 
     lines.append(f"⏱️ Total Duration: `{total_duration}s`")
-    return _post_all("\n".join(lines))
+    return _post_telegram("\n".join(lines))
