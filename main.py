@@ -4,6 +4,7 @@ import inspect, logging, os, random, sys, time
 from src.browser import init_browser, authenticate_session
 from src.config import load_accounts, clean_handle
 from src.actions import send_streak_message
+from src.group import is_group, send_group_message
 from src.exceptions import RateLimitError, RecipientMismatchError
 from src.share import install_ws_hook, install_media_guard, parse_aweme_id, send_share_card, send_photo_card
 from src.notifier import notify_streak_summary, notify_telegram
@@ -222,7 +223,9 @@ def run(
                     )
 
                     try:
-                        if stop_event is not None:
+                        if is_group(friend):
+                            res = send_group_message(browser, friend, account.message, stop_event=stop_event)
+                        elif stop_event is not None:
                             res = send_streak_message(
                                 browser=browser,
                                 friend=friend,
@@ -292,7 +295,7 @@ def run(
                     # Send N video-share cards (streak progression needs more than one).
                     shares_here = 0
                     share_mismatch = False
-                    if item_id and account.share_times > 0 and not _is_cancelled(stop_event):
+                    if item_id and not is_group(friend) and account.share_times > 0 and not _is_cancelled(stop_event):
                         for s_idx in range(account.share_times):
                             if _is_cancelled(stop_event):
                                 break
@@ -319,7 +322,7 @@ def run(
                     if share_mismatch:
                         photo_ok = False
                         logger.warning("[%s] Skipping photo for @%s after recipient mismatch.", account.name, friend)
-                    elif account.photo_path and not _is_cancelled(stop_event):
+                    elif account.photo_path and not is_group(friend) and not _is_cancelled(stop_event):
                         try:
                             photo_sig = inspect.signature(send_photo_card)
                             if stop_event is not None and "stop_event" in photo_sig.parameters:
