@@ -1,0 +1,36 @@
+name: Test Grup
+on:
+  workflow_dispatch:
+    inputs:
+      grup:
+        description: "Nama grup persis seperti di TikTok"
+        required: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - name: Kirim ke satu grup saja
+        env:
+          TIKTOK_ACCOUNTS_JSON: ${{ secrets.TIKTOK_ACCOUNTS_JSON }}
+          TIKTOK_SESSION_ID: ${{ secrets.TIKTOK_SESSION_ID }}
+          TIKTOK_COOKIES: ${{ secrets.TIKTOK_COOKIES }}
+          MESSAGE: ${{ secrets.MESSAGE }}
+          FRIENDS_LIST: ${{ secrets.FRIENDS_LIST }}
+          GRUP: ${{ inputs.grup }}
+          HEADLESS: "true"
+        run: python main.py --only-friend "grup:$GRUP"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-grup
+          path: |
+            debug_*.png
+            debug_*.html
+          retention-days: 7
