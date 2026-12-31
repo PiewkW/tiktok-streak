@@ -96,3 +96,8 @@ python main.py --headful --only-friend "username_teman"
 ## ⚠️ Disclaimer
 
 Proyek ini tidak berafiliasi dengan TikTok. Otomatisasi DM dapat melanggar ketentuan TikTok dan membuat akun dibatasi. Gunakan dengan risiko sendiri, hanya untuk teman yang memang mau menerima pesan.
+
+## 🙌 Kredit
+
+- Repo asli: [alexanderfrit/tiktok-streak](https://github.com/alexanderfrit/tiktok-streak)
+- Dikembangkan oleh [@PiewkW](https://github.com/PiewkW)
