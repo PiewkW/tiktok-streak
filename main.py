@@ -154,6 +154,9 @@ def run(
                 "shares_sent": 0,
                 "photos_sent": 0,
                 "failures": [],
+                "statuses": {
+                    (f if is_group(f) else f"@{f}"): "pending" for f in account.friends
+                },
             }
 
             try:
@@ -221,6 +224,7 @@ def run(
                         friends_total=len(friends),
                         message=f"[{account.name}] Messaging @{friend} ({f_idx}/{len(friends)})...",
                     )
+                    label = friend if is_group(friend) else f"@{friend}"
 
                     try:
                         if is_group(friend):
@@ -242,6 +246,7 @@ def run(
                         err = f"Rate limit at @{friend}: {e}"
                         logger.error("[%s] %s. Stopping run.", account.name, err)
                         acc_result["failures"].append(err)
+                        acc_result["statuses"][label] = "failed"
                         has_critical_failure = True
                         rate_limited = True
                         notify_telegram(
@@ -261,6 +266,7 @@ def run(
 
                     if res["sent"]:
                         acc_result["sent"] += 1
+                        acc_result["statuses"][label] = "sent"
                         logger.info("[%s] Streak message delivered to @%s.", account.name, friend)
                     elif _is_cancelled(stop_event) and res.get("error") == "Cancelled":
                         logger.info("[%s] Send to @%s cancelled.", account.name, friend)
@@ -268,6 +274,7 @@ def run(
                     else:
                         err = f"@{friend}: {res['error']}"
                         acc_result["failures"].append(err)
+                        acc_result["statuses"][label] = "failed"
                         logger.error(
                             "[%s] Text to @%s FAILED (%s) — skipping share cards & photo for fail-closed recipient safety.",
                             account.name, friend, res["error"],
@@ -309,6 +316,7 @@ def run(
                                 logger.info("[%s] Share card %d/%d delivered to @%s.", account.name, s_idx + 1, account.share_times, friend)
                             else:
                                 acc_result["failures"].append(f"@{friend} share {s_idx + 1}: {sres['error']}")
+                                acc_result["statuses"][label] = "partial"
                                 logger.error("[%s] Share %d/%d to @%s FAILED: %s",
                                              account.name, s_idx + 1, account.share_times, friend, sres["error"])
                                 if "mismatch" in str(sres.get("error") or "").lower():
@@ -338,6 +346,7 @@ def run(
                         else:
                             photo_ok = False
                             acc_result["failures"].append(f"@{friend} photo: {pres['error']}")
+                            acc_result["statuses"][label] = "partial"
                             logger.error("[%s] Photo to @%s FAILED: %s", account.name, friend, pres["error"])
                     elif not account.photo_path:
                         logger.info("[%s] Photo disabled for @%s (no photo_path).", account.name, friend)
