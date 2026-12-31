@@ -15,8 +15,7 @@ on:
     #   Mixed minutes (e.g. 08:17 and 20:35 WIB / UTC+7) use multiple - cron lines:
     #     - cron: '17 1 * * *'
     #     - cron: '35 13 * * *'
-    - cron: '15 14 * * *'
-    - cron: '45 17 * * *'
+    - cron: '15 1,13 * * *'
   workflow_dispatch:
 
 jobs:
