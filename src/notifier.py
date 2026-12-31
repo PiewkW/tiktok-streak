@@ -44,6 +44,12 @@ def _post_telegram(text: str) -> bool:
 REPO_URL = "https://github.com/PiewkW/tiktok-streak"
 CREDIT = f"🛠️ Bot ini dikembangkan oleh **Flexxy**\n🔗 [GitHub]({REPO_URL})"
 GREEN, YELLOW, RED = 0x57F287, 0xFEE75C, 0xED4245
+STATUS_TEXT = {
+    "sent": ("✅", "berhasil"),
+    "partial": ("⚠️", "teks terkirim, video/foto gagal"),
+    "failed": ("❌", "gagal"),
+    "pending": ("⏳", "belum dikirim"),
+}
 
 
 def _field(name: str, value: str, inline: bool = False) -> dict:
@@ -217,6 +223,14 @@ def notify_streak_summary(results: list, total_duration: int) -> bool:
         fields.append(_field("💬 Teks", f"{sent}/{friends_total}", True))
         fields.append(_field("🎬 Video", str(acc.get("shares_sent", 0)), True))
         fields.append(_field("🖼️ Foto", str(acc.get("photos_sent", 0)), True))
+
+        rows = []
+        for friend, status in acc.get("statuses", {}).items():
+            icon, label = STATUS_TEXT[status]
+            rows.append(f"{icon} **{_escape(friend)}**: {label}")
+        for i, chunk in enumerate(_split("\n".join(rows), 1000)):
+            heading = "📋 Penerima" if i == 0 else "📋 Penerima (lanjutan)"
+            fields.append(_field(heading, chunk))
 
         if failures:
             listing = "\n".join(str(f) for f in failures).replace("```", "'''")
