@@ -1,6 +1,7 @@
 from datetime import datetime, timezone, timedelta
 import logging, os, urllib.error, urllib.parse, urllib.request
 import json
+import re
 
 logger = logging.getLogger("tiktok-streak")
 
@@ -40,33 +41,74 @@ def _post_telegram(text: str) -> bool:
     return False
 
 
-def _post_discord(text: str) -> bool:
+REPO_URL = "https://github.com/PiewkW/tiktok-streak"
+CREDIT = f"🛠️ Bot ini dikembangkan oleh **Flexxy**\n🔗 [GitHub]({REPO_URL})"
+GREEN, YELLOW, RED = 0x57F287, 0xFEE75C, 0xED4245
+
+
+def _field(name: str, value: str, inline: bool = False) -> dict:
+    return {"name": name[:256], "value": value, "inline": inline}
+
+
+def _split(text: str, limit: int) -> list:
+    """Split on line breaks where possible, so nothing is cut off."""
+    chunks = []
+    while len(text) > limit:
+        at = text.rfind("\n", 0, limit)
+        if at <= 0:
+            at = limit
+        chunks.append(text[:at])
+        text = text[at:].lstrip("\n")
+    if text:
+        chunks.append(text)
+    return chunks
+
+
+def _escape(text: str) -> str:
+    return re.sub(r"([\\*_~`|>])", r"\\\1", text)
+
+
+def _build_embeds(title: str, color: int, description: str, fields: list) -> list:
+    """Pack fields into embeds that stay within Discord's 25-field and 6000-char limits."""
+    embeds = [{"title": title[:256], "color": color, "fields": []}]
+    if description:
+        first, *rest = _split(description, 4000)
+        embeds[0]["description"] = first
+        for part in rest:
+            embeds.append({"color": color, "description": part, "fields": []})
+
+    def size(embed):
+        total = len(embed.get("title", "")) + len(embed.get("description", ""))
+        return total + sum(len(f["name"]) + len(f["value"]) for f in embed["fields"])
+
+    for field in fields:
+        current = embeds[-1]
+        extra = len(field["name"]) + len(field["value"])
+        if len(current["fields"]) >= 25 or size(current) + extra > 5800:
+            current = {"color": color, "fields": []}
+            embeds.append(current)
+        current["fields"].append(field)
+    return embeds
+
+
+def _post_discord(text: str, embeds: list = None) -> bool:
     webhook_url = os.getenv("DISCORD_WEBHOOK_URL")
 
     if not webhook_url:
         logger.debug("Discord webhook not set; skipping notification.")
         return False
-    text = text.replace("*", "**")
-    chunks = []
-    while text:
-        if len(text) <= 1900:
-            chunks.append(text)
-            break
 
-        split_at = text.rfind("\n", 0, 1900)
-        if split_at <= 0:
-            split_at = 1900
-
-        chunks.append(text[:split_at])
-        text = text[split_at:].lstrip("\n")
+    if embeds is None:
+        embeds = _build_embeds(
+            "TikTok Streak", GREEN, _escape(text),
+            [_field(f"🕒 {get_wib_timestamp()}", CREDIT)],
+        )
 
     success = True
 
-    for chunk in chunks:
-        payload = {
-            "content": chunk,
-            "allowed_mentions": {"parse": []}
-        }
+    # One embed per message keeps every request under the per-message limit.
+    for embed in embeds:
+        payload = {"embeds": [embed], "allowed_mentions": {"parse": []}}
 
         try:
             data = json.dumps(payload).encode("utf-8")
@@ -88,10 +130,10 @@ def _post_discord(text: str) -> bool:
     return success
 
 
-def _post_all(text: str) -> bool:
+def _post_all(text: str, embeds: list) -> bool:
     """Send notification to Telegram and Discord independently."""
     telegram_ok = _post_telegram(text)
-    discord_ok = _post_discord(text)
+    discord_ok = _post_discord(text, embeds)
 
     return telegram_ok or discord_ok
 
@@ -113,7 +155,15 @@ def notify_telegram(title: str, details: str, action_tip: str = None, is_error: 
     if action_tip:
         msg_lines.append(f"💡 *Action:* `{action_tip}`")
 
-    return _post_all("\n".join(msg_lines))
+    fields = []
+    if action_tip:
+        fields.append(_field("💡 Tindakan", _escape(action_tip)[:1024]))
+    fields.append(_field(f"🕒 {wib_time}", CREDIT))
+    embeds = _build_embeds(
+        f"{status_icon} {title}", RED if is_error else GREEN, _escape(details), fields
+    )
+
+    return _post_all("\n".join(msg_lines), embeds)
 
 
 def notify_streak_summary(results: list, total_duration: int) -> bool:
@@ -150,4 +200,41 @@ def notify_streak_summary(results: list, total_duration: int) -> bool:
         lines.append("")
 
     lines.append(f"⏱️ Total Duration: `{total_duration}s`")
-    return _post_all("\n".join(lines))
+
+    fields = []
+    total_sent = total_friends = total_failures = 0
+    for acc in results:
+        name = _escape(acc.get("name", "Account"))
+        friends_total = acc.get("friends_total", 0)
+        sent = acc.get("sent", 0)
+        failures = acc.get("failures", [])
+        total_sent += sent
+        total_friends += friends_total
+        total_failures += len(failures)
+
+        flag = "⚠️" if failures else "✅"
+        fields.append(_field(f"👤 {name} {flag}", f"Terkirim {sent} dari {friends_total} teman"))
+        fields.append(_field("💬 Teks", f"{sent}/{friends_total}", True))
+        fields.append(_field("🎬 Video", str(acc.get("shares_sent", 0)), True))
+        fields.append(_field("🖼️ Foto", str(acc.get("photos_sent", 0)), True))
+
+        if failures:
+            listing = "\n".join(str(f) for f in failures).replace("```", "'''")
+            for i, chunk in enumerate(_split(listing, 1000)):
+                label = f"❌ Kegagalan ({len(failures)})" if i == 0 else "❌ Kegagalan (lanjutan)"
+                fields.append(_field(label, f"```\n{chunk}\n```"))
+
+    minutes, seconds = divmod(int(total_duration), 60)
+    duration = f"{minutes}m {seconds}s" if minutes else f"{seconds}s"
+    fields.append(_field(f"⏱️ Durasi {duration} • {wib_time}", CREDIT))
+
+    if has_failures:
+        title = f"⚠️ Streak selesai, ada {total_failures} gagal"
+    else:
+        title = "✅ Streak selesai"
+    embeds = _build_embeds(
+        title, YELLOW if has_failures else GREEN,
+        f"Terkirim **{total_sent} dari {total_friends}** teman", fields,
+    )
+
+    return _post_all("\n".join(lines), embeds)
